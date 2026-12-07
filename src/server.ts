@@ -66,6 +66,20 @@ export async function buildServer(): Promise<FastifyInstance> {
     }
   });
 
+  // Anything else (Kommo may send other content types): keep the text and try JSON, then form.
+  app.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => {
+    const t = String(body ?? "");
+    if (!t) return done(null, {});
+    try {
+      return done(null, JSON.parse(t));
+    } catch {}
+    try {
+      return done(null, parseNestedForm(t));
+    } catch {
+      return done(null, {});
+    }
+  });
+
   // Raw file uploads from the panel (videos can be large; no base64 overhead).
   app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
 
@@ -131,9 +145,15 @@ export async function buildServer(): Promise<FastifyInstance> {
   // The secret in the path is the only proof the call comes from Kommo (Kommo does not sign webhooks).
   app.post("/kommo/webhook/:secret", async (req, reply) => {
     const { secret } = req.params as { secret: string };
+    kommoStats.hits++;
+    kommoStats.lastContentType = String(req.headers["content-type"] ?? "");
     const a = Buffer.from(String(secret));
     const b = Buffer.from(config.kommoWebhookSecret || "");
-    if (!b.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return reply.code(404).send({ error: "not found" });
+    if (!b.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      kommoStats.badSecret++;
+      return reply.code(404).send({ error: "not found" });
+    }
+    kommoStats.lastKeys = Object.keys((req.body as any) ?? {}).slice(0, 10).join(",");
     try {
       await handleKommoWebhook(req.body, schedule);
     } catch (e) {

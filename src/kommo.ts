@@ -32,6 +32,10 @@ export const isKommoId = (id: string) => id.startsWith(KOMMO_PREFIX);
 const leadIdOf = (id: string) => Number(id.slice(KOMMO_PREFIX.length));
 
 export const kommoStats = {
+  hits: 0,
+  badSecret: 0,
+  lastContentType: "",
+  lastKeys: "",
   webhooks: 0,
   lastWebhookAt: null as string | null,
   lastError: null as string | null,
