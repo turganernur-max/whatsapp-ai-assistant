@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 // All secrets come from environment variables only. Nothing secret is stored in git.
 /**
  * People often paste more than the token (e.g. the whole curl example from Meta, or "Bearer ...").
@@ -65,7 +66,10 @@ export const config = {
   // Kommo CRM (optional): the AI answers clients in Kommo chats
   kommoSubdomain: env("KOMMO_SUBDOMAIN").trim().replace(/\.kommo\.com.*$/, "").replace(/^https?:\/\//, ""),
   kommoToken: cleanToken(env("KOMMO_TOKEN")),
-  kommoWebhookSecret: env("KOMMO_WEBHOOK_SECRET").trim(),
+  // Part of the webhook address. Derived from SESSION_SECRET when not set, so nothing extra to configure.
+  kommoWebhookSecret:
+    env("KOMMO_WEBHOOK_SECRET").trim() ||
+    (env("SESSION_SECRET") ? crypto.createHmac("sha256", env("SESSION_SECRET")).update("kommo-webhook").digest("hex").slice(0, 32) : ""),
   kommoBaseUrl: env("KOMMO_BASE_URL"), // tests only
 
   // Message batching: wait this long for follow-up messages before answering
@@ -95,6 +99,6 @@ export function integrationStatus() {
     speechToText: Boolean(config.sttApiKey),
     notifications: Boolean(config.ntfyTopic),
     database: config.databaseUrl ? "postgres" : "embedded",
-    kommo: Boolean(config.kommoSubdomain && config.kommoToken && config.kommoWebhookSecret),
+    kommo: Boolean(config.kommoSubdomain && config.kommoToken),
   };
 }

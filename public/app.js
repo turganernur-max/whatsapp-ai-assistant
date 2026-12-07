@@ -544,7 +544,7 @@
       "claude-opus-5-5": "Opus 5.5 — ең ақылды, қымбат",
     };
     const status = !st.configured
-      ? `<div class="banner danger">Kommo қосылмаған: Render → Environment ішіне KOMMO_SUBDOMAIN, KOMMO_TOKEN, KOMMO_WEBHOOK_SECRET қойыңыз.</div>`
+      ? `<div class="banner warn">Kommo әлі қосылмаған — төмендегі «Kommo-ға қосу» бөлімін толтырыңыз.</div>`
       : st.problem
         ? `<div class="banner warn">${esc(st.problem)}</div>`
         : `<div class="banner ok">Kommo қосулы ✓ ${esc(st.subdomain || "")}.kommo.com</div>`;
@@ -575,7 +575,16 @@
         <div class="row"><button class="btn primary grow" id="k-test-send">Клиент ретінде жіберу</button><button class="btn" id="k-test-reset">Тазалау</button></div>
       </div>
       <div class="card">
-        <h3>⚙️ Техникалық баптау</h3>
+        <h3>🔌 Kommo-ға қосу</h3>
+        <label class="field">Kommo адресі</label>
+        <input type="text" id="k-sub" placeholder="ernurturgan.kommo.com" value="${esc(st.subdomain ? st.subdomain + ".kommo.com" : "")}">
+        <label class="field">Kommo токені ${st.token_set ? "(енгізілген ✓ — ауыстыру үшін ғана жазыңыз)" : ""}</label>
+        <input type="password" id="k-token" autocomplete="off" placeholder="${st.token_set ? "••••••••" : "Ұзақ мерзімді токен"}">
+        <button class="btn primary wide" id="k-connect">Қосу және тексеру</button>
+        <div id="k-connect-result"></div>
+      </div>
+      <details class="card">
+        <summary><b>⚙️ Техникалық баптау</b></summary>
         <label class="field">Тест режимі: тек мына нөмірлерге жауап беру (бос болса — барлығына)</label>
         <input type="text" id="k-test" placeholder="77071234567, 77479876543" value="${esc(s.kommo_test_phones)}">
         <label class="field">Қай этаптарда жұмыс істейді (этап ID, үтір арқылы; бос — барлық ашық этап)</label>
@@ -589,7 +598,7 @@
         <p class="muted small">Webhook адресі (Kommo → Настройки → Интеграции → Webhooks, оқиға «Входящее сообщение получено»):<br><code>${esc(st.webhook_url || "—")}</code></p>
         <p class="muted small">Webhook саны: ${st.stats.webhooks}${st.stats.lastWebhookAt ? " · соңғысы " + esc(new Date(st.stats.lastWebhookAt).toLocaleString("ru-RU")) : ""}${st.stats.lastError ? `<br>Соңғы қате: ${esc(st.stats.lastError)}` : ""}</p>
         <button class="btn wide" id="k-save2">Сақтау</button>
-      </div>`;
+      </details>`;
     const save = async () => {
       try {
         await api("PUT", "/api/settings", {
@@ -609,6 +618,26 @@
         toast(err.message, true);
       }
     };
+    $("#k-connect").addEventListener("click", async () => {
+      const btn = $("#k-connect");
+      btn.disabled = true;
+      try {
+        await api("PUT", "/api/kommo/credentials", { subdomain: $("#k-sub").value, token: $("#k-token").value });
+        $("#k-token").value = "";
+        const r = await api("POST", "/api/kommo/connect");
+        $("#k-connect-result").innerHTML = r.steps
+          .map((x) => `<div class="status-row small"><span>${x.ok ? "✅" : "❌"} ${esc(x.name)}<br><span class="muted">${esc(x.detail || "")}</span></span></div>`)
+          .join("");
+        const fresh = (await api("GET", "/api/settings")).settings;
+        $("#k-bot").value = fresh.kommo_salesbot_id;
+        $("#k-field").value = fresh.kommo_reply_field_id;
+        toast(r.ok ? "Kommo қосылды ✓" : "Бір қадам орындалмады", !r.ok);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
     $("#k-save").addEventListener("click", save);
     $("#k-save2").addEventListener("click", save);
     $("#k-on").addEventListener("change", save);

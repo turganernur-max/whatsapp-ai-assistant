@@ -149,3 +149,5 @@ textarea.short { min-height: 60px; }
 .order .o-actions { margin-top: 8px; }
 .order .o-actions .btn { padding: 7px 10px; font-size: 13px; }
 .order .o-actions select { width: auto; flex: 1; min-width: 120px; }
+details.card > summary { cursor: pointer; list-style: none; padding: 2px 0; }
+details.card[open] > summary { margin-bottom: 8px; }

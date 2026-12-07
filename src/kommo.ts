@@ -38,6 +38,49 @@ export const kommoStats = {
   lastErrorAt: null as string | null,
 };
 
+// ---------------- Credentials ----------------
+// KOMMO_SUBDOMAIN / KOMMO_TOKEN from the environment win; otherwise they are entered in the panel
+// and kept in the database (the token is never sent back to the panel).
+const CRED_KEYS = { subdomain: "secret_kommo_subdomain", token: "secret_kommo_token" };
+const envCreds = { subdomain: Boolean(config.kommoSubdomain), token: Boolean(config.kommoToken) };
+
+export function normalizeSubdomain(v: string): string {
+  return v
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\.kommo\.com.*$/, "")
+    .replace(/[^a-z0-9-]/g, "");
+}
+
+export async function loadKommoCredentials() {
+  const rows = await getDb().query<{ key: string; value: any }>(`SELECT key, value FROM settings WHERE key = ANY($1::text[])`, [
+    [CRED_KEYS.subdomain, CRED_KEYS.token],
+  ]);
+  for (const r of rows) {
+    if (r.key === CRED_KEYS.subdomain && !envCreds.subdomain) config.kommoSubdomain = String(r.value);
+    if (r.key === CRED_KEYS.token && !envCreds.token) config.kommoToken = String(r.value);
+  }
+}
+
+export async function saveKommoCredentials(c: { subdomain?: string; token?: string }) {
+  const d = getDb();
+  const put = (k: string, v: string) =>
+    d.query(
+      `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2::jsonb, now())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+      [k, JSON.stringify(v)],
+    );
+  if (c.subdomain !== undefined && !envCreds.subdomain) {
+    config.kommoSubdomain = normalizeSubdomain(c.subdomain);
+    await put(CRED_KEYS.subdomain, config.kommoSubdomain);
+  }
+  if (c.token !== undefined && !envCreds.token) {
+    config.kommoToken = c.token.trim().replace(/^Bearer\s+/i, "");
+    await put(CRED_KEYS.token, config.kommoToken);
+  }
+}
+
 export function kommoConfigured(): boolean {
   return Boolean(config.kommoSubdomain && config.kommoToken && config.kommoWebhookSecret);
 }
@@ -255,10 +298,88 @@ export function kommoKnowledge(s: Settings): KnowledgeItem[] {
 }
 
 export function kommoReady(s: Settings): string | null {
-  if (!kommoConfigured()) return "Не заданы KOMMO_SUBDOMAIN / KOMMO_TOKEN / KOMMO_WEBHOOK_SECRET";
+  if (!kommoConfigured()) return "Kommo адресі мен токені енгізілмеген";
   if (!s.kommo_salesbot_id) return "Не указан ID Salesbot для отправки";
   if (!s.kommo_reply_field_id) return "Не указан ID поля для ответа AI";
   return null;
+}
+
+export const BOT_NAME = "AI жауап жіберуші";
+export const FIELD_NAME = "AI жауап";
+
+/** Finds the reply field and sending Salesbot by name and saves their IDs. */
+export async function discoverIds(): Promise<{ botId: number; fieldId: number }> {
+  const { updateSettings } = await import("./settings.js");
+  const s = await getSettings();
+  let botId = s.kommo_salesbot_id;
+  let fieldId = s.kommo_reply_field_id;
+  if (!fieldId) {
+    for (let page = 1; page <= 5 && !fieldId; page++) {
+      const r = await kommoApi<any>("GET", `/api/v4/leads/custom_fields?limit=250&page=${page}`);
+      const list: any[] = r?._embedded?.custom_fields ?? [];
+      fieldId = list.find((f) => f.name === FIELD_NAME)?.id ?? 0;
+      if (list.length < 250) break;
+    }
+    if (!fieldId) {
+      const r = await kommoApi<any>("POST", `/api/v4/leads/custom_fields`, [{ name: FIELD_NAME, type: "textarea" }]);
+      fieldId = r?._embedded?.custom_fields?.[0]?.id ?? 0;
+    }
+  }
+  if (!botId) {
+    for (let page = 1; page <= 10 && !botId; page++) {
+      const r = await kommoApi<any>("GET", `/api/v4/bots?limit=50&page=${page}`);
+      const list: any[] = r?._embedded?.items ?? [];
+      botId = list.find((b) => b.name === BOT_NAME)?.id ?? 0;
+      if (list.length < 50) break;
+    }
+  }
+  const patch: Record<string, number> = {};
+  if (botId && botId !== s.kommo_salesbot_id) patch.kommo_salesbot_id = botId;
+  if (fieldId && fieldId !== s.kommo_reply_field_id) patch.kommo_reply_field_id = fieldId;
+  if (Object.keys(patch).length) await updateSettings(patch);
+  return { botId, fieldId };
+}
+
+/** Checks the token, finds the IDs and subscribes the webhook. Returns a step-by-step report. */
+export async function connectKommo(): Promise<{ ok: boolean; steps: { name: string; ok: boolean; detail: string }[] }> {
+  const steps: { name: string; ok: boolean; detail: string }[] = [];
+  const step = (name: string, ok: boolean, detail = "") => steps.push({ name, ok, detail });
+  if (!kommoConfigured()) {
+    step("Kommo адресі мен токен", false, "Енгізілмеген");
+    return { ok: false, steps };
+  }
+  try {
+    const acc = await kommoApi<any>("GET", `/api/v4/account`);
+    step("Токен", true, acc?.name ? `Аккаунт: ${acc.name}` : "");
+  } catch (e) {
+    step("Токен", false, (e as Error).message);
+    return { ok: false, steps };
+  }
+  try {
+    const { botId, fieldId } = await discoverIds();
+    step("«AI жауап» өрісі", Boolean(fieldId), fieldId ? `ID ${fieldId}` : "Табылмады");
+    step(`«${BOT_NAME}» боты`, Boolean(botId), botId ? `ID ${botId}` : "Табылмады — Kommo-да осы атпен бот жасау керек");
+  } catch (e) {
+    step("Өріс пен бот", false, (e as Error).message);
+  }
+  const url = kommoWebhookUrl();
+  if (!url) {
+    step("Webhook", false, "Сервер адресі белгісіз (PUBLIC_URL)");
+  } else {
+    try {
+      const r = await kommoApi<any>("GET", `/api/v4/webhooks?filter[destination]=${encodeURIComponent(url)}`);
+      const existing: any[] = r?._embedded?.webhooks ?? [];
+      const hook = existing.find((w) => w.destination === url);
+      if (hook && (hook.settings ?? []).includes("add_message") && !hook.disabled) step("Webhook", true, "Бұрыннан қосулы");
+      else {
+        await kommoApi("POST", `/api/v4/webhooks`, { destination: url, settings: ["add_message"] });
+        step("Webhook", true, "Қосылды");
+      }
+    } catch (e) {
+      step("Webhook", false, (e as Error).message);
+    }
+  }
+  return { ok: steps.every((x) => x.ok), steps };
 }
 
 const digits = (p: string) => p.replace(/\D/g, "").replace(/^8(?=\d{10}$)/, "7");
@@ -307,6 +428,14 @@ export async function processKommo(cid: string, retry: (ms: number) => void = ()
   if (!contact) return release(ids, "skipped", "Контакт не найден");
 
   if (!base.kommo_enabled) return release(ids, "skipped", "Kommo AI выключен");
+  if (kommoConfigured() && (!base.kommo_salesbot_id || !base.kommo_reply_field_id)) {
+    try {
+      await discoverIds();
+      Object.assign(base, await getSettings());
+    } catch (e) {
+      noteError((e as Error).message);
+    }
+  }
   const notReady = kommoReady(base);
   if (notReady) return release(ids, "skipped", notReady);
   if (!contact.ai_enabled || contact.opted_out) return release(ids, "skipped", "AI выключен для контакта");

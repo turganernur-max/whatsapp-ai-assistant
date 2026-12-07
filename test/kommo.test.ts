@@ -38,6 +38,13 @@ const kommo = http.createServer((req, res) => {
       return res.end(JSON.stringify({ _embedded: { events: managerEvents } }));
     }
     if (req.method === "PATCH" && u.pathname.startsWith("/api/v4/leads/")) return res.end("{}");
+    if (u.pathname === "/api/v4/account") return res.end(JSON.stringify({ id: 1, name: "ИП Тест" }));
+    if (u.pathname === "/api/v4/leads/custom_fields" && req.method === "GET")
+      return res.end(JSON.stringify({ _embedded: { custom_fields: [{ id: 5, name: "Бюджет" }, { id: 2101162, name: "AI жауап" }] } }));
+    if (u.pathname === "/api/v4/bots" && req.method === "GET")
+      return res.end(JSON.stringify({ _embedded: { items: [{ id: 1, name: "Басқа" }, { id: 185546, name: "AI жауап жіберуші" }] } }));
+    if (u.pathname === "/api/v4/webhooks" && req.method === "GET") return res.end(JSON.stringify({ _embedded: { webhooks: [] } }));
+    if (u.pathname === "/api/v4/webhooks" && req.method === "POST") return res.end("{}");
     if (req.method === "POST" && /^\/api\/v4\/bots\/\d+\/run$/.test(u.pathname)) return res.end("{}");
     if (req.method === "POST" && /\/notes$/.test(u.pathname)) return res.end("{}");
     res.statusCode = 404;
@@ -232,4 +239,30 @@ test("duplicate webhook is answered once", async () => {
   await post(p);
   await drain();
   assert.equal(claudeCalls.length, 1);
+});
+
+test("connect from the panel: saves credentials, finds field and bot, subscribes the webhook", async () => {
+  await updateSettings({ kommo_salesbot_id: 0, kommo_reply_field_id: 0 });
+  Object.assign(config, { publicUrl: "https://app.example.com" });
+  const login = await app.inject({ method: "POST", url: "/api/login", payload: { password: "pass123456" } });
+  const ck = login.cookies.find((x) => x.name === "wa_sid")!;
+  const h = { cookie: `wa_sid=${ck.value}`, "x-requested-with": "panel" };
+  const cr = await app.inject({ method: "PUT", url: "/api/kommo/credentials", headers: h, payload: { subdomain: "https://Test.kommo.com/leads", token: "" } });
+  assert.equal(cr.statusCode, 200);
+  assert.equal(config.kommoSubdomain, "test");
+  assert.equal(config.kommoToken, "KOMMOTOKEN1234567890123"); // empty token keeps the current one
+  const r = await app.inject({ method: "POST", url: "/api/kommo/connect", headers: h });
+  const body = r.json();
+  assert.equal(body.ok, true, JSON.stringify(body));
+  const hook = calls.find((c) => c.method === "POST" && c.path === "/api/v4/webhooks");
+  assert.equal(hook!.body.destination, "https://app.example.com/kommo/webhook/SECRET-kommo-123");
+  assert.deepEqual(hook!.body.settings, ["add_message"]);
+  const st = (await app.inject({ method: "GET", url: "/api/settings", headers: h })).json().settings;
+  assert.equal(st.kommo_salesbot_id, 185546);
+  assert.equal(st.kommo_reply_field_id, 2101162);
+  assert.equal(JSON.stringify(st).includes("KOMMOTOKEN"), false);
+  const ks = (await app.inject({ method: "GET", url: "/api/kommo/status", headers: h })).json();
+  assert.equal(ks.token_set, true);
+  assert.equal(JSON.stringify(ks).includes("KOMMOTOKEN"), false);
+  await updateSettings({ kommo_salesbot_id: 555, kommo_reply_field_id: 999 });
 });

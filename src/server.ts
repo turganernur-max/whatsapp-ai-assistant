@@ -17,7 +17,7 @@ import { completeSignup, connectionInfo, disconnectOwnNumber, signupConfig, Sign
 import { audience, BroadcastError, cancelBroadcast, createBroadcast, runBroadcasts } from "./campaigns.js";
 import { generateReply, AiError } from "./ai.js";
 import { costUsd } from "./pricing.js";
-import { handleKommoWebhook, kommoConfigured, kommoKnowledge, kommoReady, kommoStats, kommoWebhookUrl, parseNestedForm } from "./kommo.js";
+import { connectKommo, handleKommoWebhook, saveKommoCredentials, kommoConfigured, kommoKnowledge, kommoReady, kommoStats, kommoWebhookUrl, parseNestedForm } from "./kommo.js";
 import { getContact, getKnowledge, monthSpendUsd, recordUsage, updateContact } from "./store.js";
 
 declare module "fastify" {
@@ -214,11 +214,18 @@ export async function buildServer(): Promise<FastifyInstance> {
     });
 
     api.get("/api/settings", async () => ({ settings: await getSettings(), models: MODELS }));
+    api.put("/api/kommo/credentials", async (req) => {
+      const b = z.object({ subdomain: z.string().max(200).optional(), token: z.string().max(5000).optional() }).parse(req.body);
+      await saveKommoCredentials({ subdomain: b.subdomain, token: b.token?.trim() ? b.token : undefined });
+      return { ok: true };
+    });
+    api.post("/api/kommo/connect", async () => connectKommo());
     api.get("/api/kommo/status", async () => {
       const s = await getSettings();
       return {
         configured: kommoConfigured(),
         subdomain: config.kommoSubdomain || null,
+        token_set: Boolean(config.kommoToken),
         webhook_url: kommoWebhookUrl(),
         problem: kommoReady(s),
         stats: kommoStats,

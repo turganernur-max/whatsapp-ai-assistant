@@ -44,6 +44,7 @@ async function main() {
     process.exit(1);
   }
   await initDb();
+  await (await import("./kommo.js")).loadKommoCredentials();
   await loadConnection();
   startProcessor();
   const app = await buildServer();
