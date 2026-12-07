@@ -378,9 +378,14 @@ export async function connectKommo(): Promise<{ ok: boolean; steps: { name: stri
     step("Webhook", false, "Сервер адресі белгісіз (PUBLIC_URL)");
   } else {
     try {
-      const r = await kommoApi<any>("GET", `/api/v4/webhooks?filter[destination]=${encodeURIComponent(url)}`);
+      const r = await kommoApi<any>("GET", `/api/v4/webhooks`);
       const existing: any[] = r?._embedded?.webhooks ?? [];
       const hook = existing.find((w) => w.destination === url);
+      // Old addresses of this same server (e.g. after the secret changed) are removed.
+      const prefix = url.slice(0, url.indexOf("/kommo/webhook/") + "/kommo/webhook/".length);
+      for (const old of existing.filter((w) => w.destination !== url && String(w.destination).startsWith(prefix))) {
+        await kommoApi("DELETE", `/api/v4/webhooks`, { destination: old.destination }).catch(() => {});
+      }
       if (hook && (hook.settings ?? []).includes("add_message") && !hook.disabled) step("Webhook", true, "Бұрыннан қосулы");
       else {
         await kommoApi("POST", `/api/v4/webhooks`, { destination: url, settings: ["add_message"] });

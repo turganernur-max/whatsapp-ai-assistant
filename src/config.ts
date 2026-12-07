@@ -67,9 +67,16 @@ export const config = {
   kommoSubdomain: env("KOMMO_SUBDOMAIN").trim().replace(/\.kommo\.com.*$/, "").replace(/^https?:\/\//, ""),
   kommoToken: cleanToken(env("KOMMO_TOKEN")),
   // Part of the webhook address. Derived from SESSION_SECRET when not set, so nothing extra to configure.
+  // Part of the webhook address: letters and digits only (some senders mangle "=", "+", "/").
+  // Derived from KOMMO_WEBHOOK_SECRET or SESSION_SECRET, so nothing extra to configure.
   kommoWebhookSecret:
-    env("KOMMO_WEBHOOK_SECRET").trim() ||
-    (env("SESSION_SECRET") ? crypto.createHmac("sha256", env("SESSION_SECRET")).update("kommo-webhook").digest("hex").slice(0, 32) : ""),
+    env("KOMMO_WEBHOOK_SECRET").trim() || env("SESSION_SECRET")
+      ? crypto
+          .createHmac("sha256", env("KOMMO_WEBHOOK_SECRET").trim() || env("SESSION_SECRET"))
+          .update("kommo-webhook")
+          .digest("hex")
+          .slice(0, 32)
+      : "",
   kommoBaseUrl: env("KOMMO_BASE_URL"), // tests only
 
   // Message batching: wait this long for follow-up messages before answering
