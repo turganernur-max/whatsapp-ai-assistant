@@ -53,6 +53,13 @@ export function normalizeSubdomain(v: string): string {
     .replace(/[^a-z0-9-]/g, "");
 }
 
+/** Copied tokens often carry line breaks, spaces, a label or "Bearer": keep only the JWT itself. */
+export function cleanKommoToken(raw: string): string {
+  const compact = raw.replace(/\s+/g, "");
+  const m = /eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+/.exec(compact);
+  return m ? m[0] : compact.replace(/^Bearer/i, "");
+}
+
 export async function loadKommoCredentials() {
   const rows = await getDb().query<{ key: string; value: any }>(`SELECT key, value FROM settings WHERE key = ANY($1::text[])`, [
     [CRED_KEYS.subdomain, CRED_KEYS.token],
@@ -76,7 +83,7 @@ export async function saveKommoCredentials(c: { subdomain?: string; token?: stri
     await put(CRED_KEYS.subdomain, config.kommoSubdomain);
   }
   if (c.token !== undefined && !envCreds.token) {
-    config.kommoToken = c.token.trim().replace(/^Bearer\s+/i, "");
+    config.kommoToken = cleanKommoToken(c.token);
     await put(CRED_KEYS.token, config.kommoToken);
   }
 }

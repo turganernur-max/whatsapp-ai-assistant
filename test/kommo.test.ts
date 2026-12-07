@@ -145,6 +145,12 @@ test("parses Kommo form webhook into an incoming lead message", () => {
   assert.equal(extractInbound(parseNestedForm(form(10, "x", { "message[add][0][type]": "outgoing" }))).length, 0);
 });
 
+test("token cleanup: line breaks, label and Bearer are removed", async () => {
+  const { cleanKommoToken } = await import("../src/kommo.js");
+  assert.equal(cleanKommoToken("Долгосрочный токен:\n eyJhbG.ciOi\nJIUz.I1Ni J9 \n"), "eyJhbG.ciOiJIUz.I1NiJ9");
+  assert.equal(cleanKommoToken("Bearer eyJa.b.c"), "eyJa.b.c");
+});
+
 test("wrong secret is rejected and nothing is stored", async () => {
   const r = await post(form(11, "hi"), "WRONG");
   assert.equal(r.statusCode, 404);
