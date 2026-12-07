@@ -106,7 +106,8 @@
       : dt.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) + " " + dt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
   }
   const initials = (c) => esc(((c.name || c.wa_id || "?").trim()[0] || "?").toUpperCase());
-  const contactTitle = (c) => (c.name ? c.name : "+" + c.wa_id);
+  const contactTitle = (c) =>
+    (String(c.wa_id).startsWith("kommo:") ? "🏥 " : "") + (c.name ? c.name : String(c.wa_id).startsWith("kommo:") ? "Kommo #" + c.wa_id.slice(6) : "+" + c.wa_id);
 
   // ---------------- Auth ----------------
   function showLogin() {
@@ -186,6 +187,7 @@
     campaigns: renderCampaigns,
     orders: renderOrders,
     catalog: renderCatalog,
+    kommo: renderKommo,
   };
   function stopPoll() {
     if (pollTimer) clearInterval(pollTimer);
@@ -202,7 +204,7 @@
     const [name, arg] = hash.split("/");
     currentRoute = hash;
     stopPoll();
-    const tabFor = { chat: "chats", costs: "stats", "ai-settings": "settings", whatsapp: "settings", privacy: "settings", campaigns: "settings", catalog: "kb" };
+    const tabFor = { kommo: "instructions", chat: "chats", costs: "stats", "ai-settings": "settings", whatsapp: "settings", privacy: "settings", campaigns: "settings", catalog: "kb" };
     const tab = tabFor[name] || name;
     document.querySelectorAll(".tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
     const fn = routes[name] || renderChats;
@@ -461,6 +463,7 @@
     title("Мои инструкции");
     const { settings: s } = await api("GET", "/api/settings");
     view.innerHTML = `
+      <div class="list menu"><a href="#kommo"><span>🏥 Kommo клиенттеріне ережелер</span><span>›</span></a></div>
       <div class="card">
         <label class="field">Название бизнеса</label><input type="text" id="business_name" value="${esc(s.business_name)}">
         <label class="field">Ваше имя (владелец)</label><input type="text" id="owner_name" value="${esc(s.owner_name)}">
@@ -526,6 +529,120 @@
         paintTest();
       } finally {
         $("#test-send").disabled = false;
+      }
+    });
+  }
+
+
+  // ---------------- Kommo ----------------
+  async function renderKommo() {
+    title("Kommo клиенттер");
+    const [{ settings: s, models }, st] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/kommo/status")]);
+    const modelNames = {
+      "claude-haiku-5-5": "Haiku 5.5 — ең арзан (ұсынылады)",
+      "claude-sonnet-5-5": "Sonnet 5.5 — ақылдырақ, қымбаттау",
+      "claude-opus-5-5": "Opus 5.5 — ең ақылды, қымбат",
+    };
+    const status = !st.configured
+      ? `<div class="banner danger">Kommo қосылмаған: Render → Environment ішіне KOMMO_SUBDOMAIN, KOMMO_TOKEN, KOMMO_WEBHOOK_SECRET қойыңыз.</div>`
+      : st.problem
+        ? `<div class="banner warn">${esc(st.problem)}</div>`
+        : `<div class="banner ok">Kommo қосулы ✓ ${esc(st.subdomain || "")}.kommo.com</div>`;
+    view.innerHTML = `
+      ${status}
+      <div class="card">
+        <label class="check"><span><b>AI Kommo клиенттеріне жауап береді</b><br><span class="muted small">Өшірсеңіз, AI Kommo-дағы ешкімге жазбайды.</span></span><input type="checkbox" id="k-on" ${s.kommo_enabled ? "checked" : ""}></label>
+      </div>
+      <div class="card">
+        <label class="field">Ережелер — AI клиентпен қалай сөйлесу керек (скрипт)</label>
+        <textarea id="k-instr" class="big">${esc(s.kommo_instructions)}</textarea>
+        <label class="field">Орталық туралы ақпарат — бағдарламалар, баға, ұзақтығы, қалалар мен мекенжайлар (AI фактілерді тек осыдан алады)</label>
+        <textarea id="k-kb" class="big" placeholder="Бағдарлама «...» — 10 күн, бағасы ... ₸, ішінде ...&#10;Алматы: Набережная 1/7&#10;Ақтөбе: СК Доброволец, 66">${esc(s.kommo_knowledge)}</textarea>
+        <label class="field">Менеджерге қашан беру керек</label>
+        <select id="k-handoff">
+          <option value="rare" ${s.kommo_handoff_mode === "rare" ? "selected" : ""}>Сирек — AI өзі сөйлеседі</option>
+          <option value="balanced" ${s.kommo_handoff_mode === "balanced" ? "selected" : ""}>Орташа (ұсынылады)</option>
+          <option value="strict" ${s.kommo_handoff_mode === "strict" ? "selected" : ""}>Жиі — кез келген күмәнда</option>
+        </select>
+        <label class="field">Модель</label>
+        <select id="k-model">${models.filter((m) => modelNames[m]).map((m) => `<option value="${m}" ${m === s.kommo_model ? "selected" : ""}>${esc(modelNames[m])}</option>`).join("")}</select>
+        <button class="btn primary wide" id="k-save">Сақтау</button>
+      </div>
+      <div class="card test-chat">
+        <h3>🧪 AI-ды тексеру (клиентке ештеңе жіберілмейді)</h3>
+        <div class="chat" id="k-test-chat"></div>
+        <textarea id="k-test-input" placeholder="Мысалы: Сәлеметсіз бе, белім ауырады"></textarea>
+        <div class="row"><button class="btn primary grow" id="k-test-send">Клиент ретінде жіберу</button><button class="btn" id="k-test-reset">Тазалау</button></div>
+      </div>
+      <div class="card">
+        <h3>⚙️ Техникалық баптау</h3>
+        <label class="field">Тест режимі: тек мына нөмірлерге жауап беру (бос болса — барлығына)</label>
+        <input type="text" id="k-test" placeholder="77071234567, 77479876543" value="${esc(s.kommo_test_phones)}">
+        <label class="field">Қай этаптарда жұмыс істейді (этап ID, үтір арқылы; бос — барлық ашық этап)</label>
+        <input type="text" id="k-statuses" value="${esc(s.kommo_status_ids)}">
+        <label class="field">Менеджерге бергенде лидті осы этапқа ауыстыру (ID, 0 — ауыстырмау)</label>
+        <input type="number" id="k-hstatus" value="${s.kommo_handoff_status_id}">
+        <label class="field">Жіберуші Salesbot ID</label>
+        <input type="number" id="k-bot" value="${s.kommo_salesbot_id}">
+        <label class="field">«AI жауап» өрісінің ID</label>
+        <input type="number" id="k-field" value="${s.kommo_reply_field_id}">
+        <p class="muted small">Webhook адресі (Kommo → Настройки → Интеграции → Webhooks, оқиға «Входящее сообщение получено»):<br><code>${esc(st.webhook_url || "—")}</code></p>
+        <p class="muted small">Webhook саны: ${st.stats.webhooks}${st.stats.lastWebhookAt ? " · соңғысы " + esc(new Date(st.stats.lastWebhookAt).toLocaleString("ru-RU")) : ""}${st.stats.lastError ? `<br>Соңғы қате: ${esc(st.stats.lastError)}` : ""}</p>
+        <button class="btn wide" id="k-save2">Сақтау</button>
+      </div>`;
+    const save = async () => {
+      try {
+        await api("PUT", "/api/settings", {
+          kommo_enabled: $("#k-on").checked,
+          kommo_instructions: $("#k-instr").value,
+          kommo_knowledge: $("#k-kb").value,
+          kommo_handoff_mode: $("#k-handoff").value,
+          kommo_model: $("#k-model").value,
+          kommo_test_phones: $("#k-test").value,
+          kommo_status_ids: $("#k-statuses").value,
+          kommo_handoff_status_id: Number($("#k-hstatus").value) || 0,
+          kommo_salesbot_id: Number($("#k-bot").value) || 0,
+          kommo_reply_field_id: Number($("#k-field").value) || 0,
+        });
+        toast("Сақталды ✓");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+    $("#k-save").addEventListener("click", save);
+    $("#k-save2").addEventListener("click", save);
+    $("#k-on").addEventListener("change", save);
+    let convo = [];
+    const paint = () =>
+      ($("#k-test-chat").innerHTML = convo
+        .map((m) => `<div class="msg ${m.from === "client" ? "in" : m.handoff ? "system" : "ai"}">${esc(m.text)}${m.meta ? `<div class="meta">${esc(m.meta)}</div>` : ""}</div>`)
+        .join(""));
+    $("#k-test-reset").addEventListener("click", () => {
+      convo = [];
+      paint();
+    });
+    $("#k-test-send").addEventListener("click", async () => {
+      const t = $("#k-test-input").value.trim();
+      if (!t) return;
+      convo.push({ from: "client", text: t });
+      $("#k-test-input").value = "";
+      paint();
+      $("#k-test-send").disabled = true;
+      try {
+        const r = await api("POST", "/api/ai/test", { mode: "kommo", messages: convo.map((m) => ({ from: m.from, text: m.text })) });
+        convo.push({
+          from: "assistant",
+          text: r.reply || "(бос)",
+          handoff: r.handoff,
+          meta: (r.handoff ? "➡️ менеджерге: " + r.handoff_reason + " · " : "") + money(r.cost_usd),
+        });
+        paint();
+      } catch (err) {
+        toast(err.message, true);
+        convo.pop();
+        paint();
+      } finally {
+        $("#k-test-send").disabled = false;
       }
     });
   }
@@ -1061,6 +1178,7 @@
     view.innerHTML = `
       <div class="list menu">
         <a href="#ai-settings"><span>🤖 Настройки AI</span><span>›</span></a>
+        <a href="#kommo"><span>🏥 Kommo клиенттер</span><span>›</span></a>
         <a href="#campaigns"><span>📢 Рассылки и напоминания</span><span>›</span></a>
         <a href="#whatsapp"><span>📱 Подключение WhatsApp</span><span>›</span></a>
         <a href="#costs"><span>💸 Расходы на API</span><span>›</span></a>

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -16,6 +17,7 @@ import { completeSignup, connectionInfo, disconnectOwnNumber, signupConfig, Sign
 import { audience, BroadcastError, cancelBroadcast, createBroadcast, runBroadcasts } from "./campaigns.js";
 import { generateReply, AiError } from "./ai.js";
 import { costUsd } from "./pricing.js";
+import { handleKommoWebhook, kommoConfigured, kommoKnowledge, kommoReady, kommoStats, kommoWebhookUrl, parseNestedForm } from "./kommo.js";
 import { getContact, getKnowledge, monthSpendUsd, recordUsage, updateContact } from "./store.js";
 
 declare module "fastify" {
@@ -52,6 +54,15 @@ export async function buildServer(): Promise<FastifyInstance> {
       const err: any = new Error("Invalid JSON");
       err.statusCode = 400;
       done(err, undefined);
+    }
+  });
+
+  // Kommo sends webhooks as x-www-form-urlencoded with keys like message[add][0][text].
+  app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
+    try {
+      done(null, parseNestedForm(body as string));
+    } catch {
+      done(null, {});
     }
   });
 
@@ -113,6 +124,21 @@ export async function buildServer(): Promise<FastifyInstance> {
     webhookStats.lastEvents = events.length;
     req.log.info({ events: events.length }, "webhook accepted");
     await handleEvents(events); // fast DB inserts only; AI work runs in the background
+    return reply.code(200).send({ ok: true });
+  });
+
+  // ---------------- Kommo webhook ----------------
+  // The secret in the path is the only proof the call comes from Kommo (Kommo does not sign webhooks).
+  app.post("/kommo/webhook/:secret", async (req, reply) => {
+    const { secret } = req.params as { secret: string };
+    const a = Buffer.from(String(secret));
+    const b = Buffer.from(config.kommoWebhookSecret || "");
+    if (!b.length || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return reply.code(404).send({ error: "not found" });
+    try {
+      await handleKommoWebhook(req.body, schedule);
+    } catch (e) {
+      req.log.error({ err: (e as Error).message }, "kommo webhook failed");
+    }
     return reply.code(200).send({ ok: true });
   });
 
@@ -188,6 +214,16 @@ export async function buildServer(): Promise<FastifyInstance> {
     });
 
     api.get("/api/settings", async () => ({ settings: await getSettings(), models: MODELS }));
+    api.get("/api/kommo/status", async () => {
+      const s = await getSettings();
+      return {
+        configured: kommoConfigured(),
+        subdomain: config.kommoSubdomain || null,
+        webhook_url: kommoWebhookUrl(),
+        problem: kommoReady(s),
+        stats: kommoStats,
+      };
+    });
     api.put("/api/settings", async (req, reply) => {
       const parsed = SettingsSchema.partial().strict().safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: "Неверные данные: " + parsed.error.issues.map((i) => i.path.join(".") + " " + i.message).join("; ") });
@@ -591,15 +627,22 @@ export async function buildServer(): Promise<FastifyInstance> {
     // ----- Test the AI without sending anything to WhatsApp -----
     api.post("/api/ai/test", async (req, reply) => {
       const b = z
-        .object({ messages: z.array(z.object({ from: z.enum(["client", "assistant"]), text: z.string().max(4000) })).min(1).max(20) })
+        .object({
+          messages: z.array(z.object({ from: z.enum(["client", "assistant"]), text: z.string().max(4000) })).min(1).max(20),
+          mode: z.enum(["whatsapp", "kommo"]).optional(),
+        })
         .parse(req.body);
-      const s = await getSettings();
+      const base = await getSettings();
+      const kommoMode = b.mode === "kommo";
+      const s = kommoMode
+        ? { ...base, instructions: base.kommo_instructions, style_examples: "", model: base.kommo_model, business_mode: "general" as const, sales_mode: false, disclosure_enabled: false, handoff_mode: base.kommo_handoff_mode }
+        : base;
       if (s.monthly_budget_usd > 0 && (await monthSpendUsd()) >= s.monthly_budget_usd) {
         return reply.code(400).send({ error: "Месячный лимит расходов исчерпан" });
       }
       try {
-        const kb = await getKnowledge();
-        const { catalog, media, busySlots } = await aiSalesContext();
+        const kb = kommoMode ? kommoKnowledge(base) : await getKnowledge();
+        const { catalog, media, busySlots } = kommoMode ? { catalog: [], media: [], busySlots: [] } : await aiSalesContext();
         const r = await generateReply(
           s,
           kb,

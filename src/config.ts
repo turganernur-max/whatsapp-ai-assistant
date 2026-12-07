@@ -62,6 +62,12 @@ export const config = {
   ntfyTopic: env("NTFY_TOPIC"),
   ntfyServer: env("NTFY_SERVER", "https://ntfy.sh"),
 
+  // Kommo CRM (optional): the AI answers clients in Kommo chats
+  kommoSubdomain: env("KOMMO_SUBDOMAIN").trim().replace(/\.kommo\.com.*$/, "").replace(/^https?:\/\//, ""),
+  kommoToken: cleanToken(env("KOMMO_TOKEN")),
+  kommoWebhookSecret: env("KOMMO_WEBHOOK_SECRET").trim(),
+  kommoBaseUrl: env("KOMMO_BASE_URL"), // tests only
+
   // Message batching: wait this long for follow-up messages before answering
   debounceMs: Number(env("DEBOUNCE_MS", "4000")),
   // Human-like pause before sending (scaled; 0 disables — used in tests)
@@ -89,5 +95,6 @@ export function integrationStatus() {
     speechToText: Boolean(config.sttApiKey),
     notifications: Boolean(config.ntfyTopic),
     database: config.databaseUrl ? "postgres" : "embedded",
+    kommo: Boolean(config.kommoSubdomain && config.kommoToken && config.kommoWebhookSecret),
   };
 }

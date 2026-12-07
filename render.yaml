@@ -42,3 +42,9 @@ services:
         sync: false
       - key: META_ES_CONFIG_ID
         sync: false
+      - key: KOMMO_SUBDOMAIN
+        sync: false
+      - key: KOMMO_TOKEN
+        sync: false
+      - key: KOMMO_WEBHOOK_SECRET
+        generateValue: true

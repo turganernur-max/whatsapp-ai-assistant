@@ -43,7 +43,7 @@ export async function dueFollowups(hours: number, globalOn: boolean, max: number
      JOIN LATERAL (SELECT sender, created_at FROM messages m
                    WHERE m.wa_id = c.wa_id AND NOT (m.direction = 'out' AND m.status = 'failed')
                    ORDER BY m.id DESC LIMIT 1) last ON TRUE
-     WHERE c.ai_enabled AND NOT c.opted_out AND (NOT c.needs_attention OR c.mode = 'persistent')
+     WHERE c.ai_enabled AND NOT c.opted_out AND c.wa_id NOT LIKE 'kommo:%' AND (NOT c.needs_attention OR c.mode = 'persistent')
        AND (c.paused_until IS NULL OR c.paused_until < now())
        AND c.last_inbound_at > now() - interval '23 hours'
        AND last.sender = 'ai'
@@ -144,7 +144,7 @@ export class BroadcastError extends Error {}
 export async function audience(days: number): Promise<{ wa_id: string; name: string | null }[]> {
   return getDb().query(
     `SELECT wa_id, name FROM contacts
-     WHERE NOT opted_out AND last_inbound_at IS NOT NULL
+     WHERE NOT opted_out AND last_inbound_at IS NOT NULL AND wa_id NOT LIKE 'kommo:%'
        AND ($1::int = 0 OR last_inbound_at > now() - ($1::int * interval '1 day'))
      ORDER BY last_inbound_at DESC LIMIT 5000`,
     [days],

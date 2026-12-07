@@ -6,6 +6,7 @@ import { getSettings } from "./settings.js";
 import { estimateAudioSeconds, transcribe } from "./stt.js";
 import { notifyOwner } from "./notify.js";
 import * as wa from "./whatsapp.js";
+import { isKommoId, processKommo } from "./kommo.js";
 import { mediaLabel, sendLibraryItem, sendOneOffFile } from "./media.js";
 import { aiSalesContext, interviewConfirmed, paymentClaimed, saveOrder } from "./sales.js";
 import {
@@ -225,6 +226,7 @@ async function flagAttention(waId: string, reason: string, kind: string, notify 
 }
 
 export async function processContact(waId: string): Promise<void> {
+  if (isKommoId(waId)) return processKommo(waId, (ms) => schedule(waId, ms));
   const d = getDb();
   const claimed = await d.query<Message>(
     `UPDATE messages SET status = 'processing', claimed_at = now()
@@ -471,6 +473,7 @@ export async function sendAndStore(waId: string, text: string, sender: "ai" | "o
 
 /** Owner writes from the control panel. Only allowed inside the 24h window (WhatsApp rule). */
 export async function ownerSend(waId: string, text: string) {
+  if (isKommoId(waId)) throw new Error("Это клиент из Kommo — ответьте ему в Kommo.");
   const c = await getContact(waId);
   if (!c) throw new Error("Контакт не найден");
   if (!c.last_inbound_at || Date.now() - new Date(c.last_inbound_at).getTime() > WINDOW_MS) {
@@ -483,6 +486,7 @@ export async function ownerSend(waId: string, text: string) {
 }
 
 async function requireOpenWindow(waId: string) {
+  if (isKommoId(waId)) throw new Error("Это клиент из Kommo — ответьте ему в Kommo.");
   const c = await getContact(waId);
   if (!c) throw new Error("Контакт не найден");
   if (!c.last_inbound_at || Date.now() - new Date(c.last_inbound_at).getTime() > WINDOW_MS) {

@@ -55,6 +55,17 @@ export const SettingsSchema = z.object({
   delivery_info: z.string().max(5000),
   currency: z.string().max(10),
   template_price_usd: z.number().min(0).max(5),
+  // Kommo CRM channel (clients writing to the numbers connected to Kommo)
+  kommo_enabled: z.boolean(),
+  kommo_instructions: z.string().max(50_000),
+  kommo_knowledge: z.string().max(50_000),
+  kommo_model: z.enum(MODELS),
+  kommo_handoff_mode: z.enum(["rare", "balanced", "strict"]),
+  kommo_salesbot_id: z.number().int().min(0),
+  kommo_reply_field_id: z.number().int().min(0),
+  kommo_status_ids: z.string().max(1000),
+  kommo_handoff_status_id: z.number().int().min(0),
+  kommo_test_phones: z.string().max(1000),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -112,6 +123,21 @@ export const DEFAULT_SETTINGS: Settings = {
   delivery_info: "",
   currency: "₸",
   template_price_usd: 0.05,
+  kommo_enabled: false,
+  kommo_instructions:
+    "Сен «Жан мен Тән» сауықтыру орталығының кеңесшісісің. Клиенттермен жылы, сыпайы, қысқа сөйлес.\n" +
+    "1. Жаңа клиентпен сәлемдесіп, мына үшеуін біл: денсаулығына қатысты не мазалайды, жасы нешеде, қай қаладан.\n" +
+    "2. Клиенттің сұрақтарына тек базадағы ақпарат бойынша жауап бер (бағдарламалар, баға, мекенжай).\n" +
+    "3. Диагноз қойма, «міндетті түрде жазыласыз» деп уәде берме — медициналық сұрақты маманға бер.\n" +
+    "4. Үшеуі белгілі болып, клиент қызығушылық танытса — «Рахмет! 🙏 Маманымыз сізге жақын арада хабарласады ✅» деп жаз да, менеджерге бер (handoff).\n",
+  kommo_knowledge: "",
+  kommo_model: "claude-haiku-5-5",
+  kommo_handoff_mode: "balanced",
+  kommo_salesbot_id: 0,
+  kommo_reply_field_id: 0,
+  kommo_status_ids: "",
+  kommo_handoff_status_id: 0,
+  kommo_test_phones: "",
 };
 
 let cache: Settings | null = null;

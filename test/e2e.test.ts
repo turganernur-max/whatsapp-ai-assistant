@@ -138,6 +138,11 @@ setClientForTests({
 } as any);
 
 let app: Awaited<ReturnType<typeof buildServer>>;
+// An interview slot a few days ahead (the test must not depend on today's date).
+const slotDate = new Date(Date.now() + 3 * 86400_000);
+const pad = (x: number) => String(x).padStart(2, "0");
+const SLOT = `${pad(slotDate.getDate())}.${pad(slotDate.getMonth() + 1)}.${slotDate.getFullYear()}`;
+const SLOT_SHORT = SLOT.slice(0, 5);
 let msgCounter = 0;
 
 function signed(payload: unknown) {
@@ -926,8 +931,8 @@ test("recruiting mode: vacancy rules in prompt, booked slots excluded, interview
     screening_questions: "Имя? Город? Опыт продаж?",
     interview_schedule: "Пн–Пт 11:00–17:00, каждые 30 минут, ул. Абая 10",
   });
-  const interview = { confirmed: true, items: "Продавец-консультант", total: 0, customer_name: "Айгерим", city: "Алматы", address: "26.11.2026 11:00", delivery: "ул. Абая 10", comment: "опыт 2 года, может выйти с понедельника" };
-  nextReply = { reply: "Жазып қойдым: 26.11 сағат 11:00, Абай 10 ✅", handoff: false, handoff_reason: "", send_media: [], order: interview, payment_claimed: false };
+  const interview = { confirmed: true, items: "Продавец-консультант", total: 0, customer_name: "Айгерим", city: "Алматы", address: `${SLOT} 11:00`, delivery: "ул. Абая 10", comment: "опыт 2 года, может выйти с понедельника" };
+  nextReply = { reply: `Жазып қойдым: ${SLOT_SHORT} сағат 11:00, Абай 10 ✅`, handoff: false, handoff_reason: "", send_media: [], order: interview, payment_claimed: false };
   await postWebhook(inbound("77010000101", "Иә, растаймын"));
   await drain();
   const sys = claudeCalls.at(-1).system[0].text as string;
@@ -937,7 +942,7 @@ test("recruiting mode: vacancy rules in prompt, booked slots excluded, interview
   assert.match(sys, /национальность, религию/);
   assert.doesNotMatch(sys, /ПРОДАЖИ \(ты ещё и продавец\)/);
   const [o] = await getDb().query(`SELECT * FROM orders WHERE wa_id = '77010000101'`);
-  assert.equal(o.address, "26.11.2026 11:00");
+  assert.equal(o.address, `${SLOT} 11:00`);
   assert.equal(o.comment, interview.comment);
 
   // next candidate: the booked time is listed as busy
@@ -945,7 +950,7 @@ test("recruiting mode: vacancy rules in prompt, booked slots excluded, interview
   await postWebhook(inbound("77010000102", "Вакансия бар ма?"));
   await drain();
   const busy = claudeCalls.at(-1).system.map((b: any) => b.text).join("\n");
-  assert.match(busy, /ЗАНЯТО[\s\S]*- 26\.11\.2026 11:00/);
+  assert.match(busy, new RegExp(`ЗАНЯТО[\\s\\S]*- ${SLOT.replace(/\./g, "\\.")} 11:00`));
   const h = await login();
   const ov = (await app.inject({ url: "/api/overview", headers: h })).json();
   assert.equal(ov.business_mode, "recruiting");
